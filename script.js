@@ -4,10 +4,13 @@ const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").match
 
 // ---------------------------------------------------------------- videos play only while visible
 // (muted loops are the work itself, so they also play when the OS asks for reduced motion)
-const videos = document.querySelectorAll(".media video");
+const videos = [...document.querySelectorAll(".media video")];
 const visible = new Set();
-function start(v) {
+function warm(v) {                       // start downloading (once)
     if (v.preload !== "auto") { v.preload = "auto"; v.load(); }
+}
+function start(v) {
+    warm(v);
     v.muted = true;
     v.play().catch(() => {});
 }
@@ -18,6 +21,27 @@ const videoObserver = new IntersectionObserver((entries) => {
     });
 }, { threshold: 0.2 });
 videos.forEach((v) => videoObserver.observe(v));
+
+// load videos before they scroll into view: anything within two screens starts downloading
+const nearObserver = new IntersectionObserver((entries) => {
+    entries.forEach(({ target, isIntersecting }) => { if (isIntersecting) { warm(target); nearObserver.unobserve(target); } });
+}, { rootMargin: "200% 0px 200% 0px" });
+videos.forEach((v) => nearObserver.observe(v));
+
+// once the page is in, fetch the rest quietly one by one in page order (skipped when a phone asks to save data)
+const saveData = navigator.connection && (navigator.connection.saveData || /2g/.test(navigator.connection.effectiveType || ""));
+if (!saveData) addEventListener("load", async () => {
+    for (const v of videos) {
+        if (v.readyState >= 4) continue;
+        warm(v);
+        await new Promise((done) => {
+            if (v.readyState >= 4) return done();
+            v.addEventListener("canplaythrough", done, { once: true });
+            v.addEventListener("error", done, { once: true });
+            setTimeout(done, 8000);      // never wait forever on one file
+        });
+    }
+});
 // if a browser blocked autoplay, the first tap, click or key starts whatever is on screen
 ["pointerdown", "keydown", "touchstart"].forEach((ev) =>
     addEventListener(ev, () => visible.forEach((v) => { if (v.paused) v.play().catch(() => {}); }), { passive: true }));
